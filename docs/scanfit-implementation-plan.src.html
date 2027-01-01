@@ -1,0 +1,874 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ScanFit 모바일 앱 구현 계획서</title>
+<style>
+/*STYLE*/
+</style>
+</head>
+<body>
+<!--ICONS-->
+
+<div class="toolbar">
+  <span class="toolbar-id">SF-PLN-2701-01</span>
+  <button type="button" class="btn" data-print>인쇄</button>
+</div>
+
+<header class="doc-head">
+  <h1>ScanFit 모바일 앱 구현 계획서</h1>
+  <p class="subtitle">개인·가족용 최저가 비교·장보기·가격 추적 앱 설계, 와이어프레임 및 단계별 실행 계획</p>
+  <dl class="meta">
+    <div><dt>문서번호</dt><dd>SF-PLN-2701-01</dd></div>
+    <div><dt>판</dt><dd>v1.0</dd></div>
+    <div><dt>작성</dt><dd>ScanFit 프로젝트</dd></div>
+    <div><dt>일자</dt><dd>2027-01-01</dd></div>
+    <div class="status"><dt>상태</dt><dd><svg class="ic" aria-hidden="true"><use href="#i-status"/></svg>구현 전 검토</dd></div>
+  </dl>
+  <nav class="toc" aria-labelledby="toc-t">
+    <p class="toc-title" id="toc-t">목차</p>
+    <ol>
+      <li><a href="#c1">개요 및 개발 가드레일</a></li>
+      <li><a href="#c2">요구 기능 명세</a></li>
+      <li><a href="#c3">기술 스택 및 아키텍처</a></li>
+      <li><a href="#c4">데이터 모델</a></li>
+      <li><a href="#c5">화면 흐름 및 와이어프레임</a></li>
+      <li><a href="#c6">단계별 구현 계획</a></li>
+      <li><a href="#c7">운영·비용 가드레일</a></li>
+      <li><a href="#c8">착수 전 확인 사항</a></li>
+    </ol>
+  </nav>
+</header>
+
+<main class="num">
+
+  <section class="sec" id="c1">
+    <h2>개요 및 개발 가드레일</h2>
+    <p class="lead">ScanFit은 SNS·유튜브·쇼핑몰 링크와 오프라인 상품 사진에서 가격·위치·모델 정보를 수집해 DB에 축적하고, 현장 최저가 판정·장보기 온/오프라인 분류·자동 태그·주기적 최저가 알림을 제공하는 개인·가족용 모바일 앱입니다. <mark>추가 인프라 과금 0달러와 단계별 최소 복잡도 유지</mark>를 설계의 최우선 기준으로 삼습니다.</p>
+
+    <dl class="figs">
+      <div>
+        <dt>목표 인프라 추가 과금</dt>
+        <dd><b>0</b><small>USD/월</small></dd>
+      </div>
+      <div>
+        <dt>구현 로드맵</dt>
+        <dd><b>5</b><small>단계</small></dd>
+      </div>
+      <div>
+        <dt>코어·워커 언어</dt>
+        <dd><strong>Rust 통일</strong></dd>
+      </div>
+      <div>
+        <dt>사용 범위</dt>
+        <dd><strong>개인·가족 공유</strong></dd>
+      </div>
+    </dl>
+
+    <h3>필수 개발 가드레일</h3>
+    <aside class="note note-danger">
+      <p class="note-title"><svg class="ic" aria-hidden="true"><use href="#i-danger"/></svg>전 단계 공통 금지 원칙</p>
+      <p><b>과도한 테스트와 확인된 요구 없는 선제적 복잡도를 금지합니다.</b> 구현 단계마다 명시된 최소 검증만 수행하고, 미래 확장을 가정한 과잉 추상화나 미요청 인프라 분리를 만들지 않습니다.</p>
+    </aside>
+    <ul>
+      <li><b>과도한 테스트 금지.</b> 100% 커버리지 목표, 단순 CRUD·UI 레이어 모킹 테스트, 대규모 E2E 하네스를 작성하지 않습니다. 핵심 로직(가격 정규화, 최저가 판정, 온/오프라인 분류, 태그 매칭)의 소수 단위 테스트와 단계별 실기기 스모크 확인으로 한정합니다.</li>
+      <li><b>선제적 복잡도 금지.</b> 아직 검증되지 않은 다중 쇼핑몰 스크래퍼, Self-hosted Supabase, 외부 오브젝트 스토리지(R2 등), 이벤트 버스, 마이크로서비스 분리를 초기 단계에 도입하지 않습니다.</li>
+      <li><b>오라클 추가 과금 금지.</b> Oracle Always Free 블록 볼륨 총합 200 GB 이내를 유지하고, 유료 로드밸런서나 유료 리소스를 생성하지 않습니다. HTTPS와 라우팅은 Dokploy 기본 Traefik + Let's Encrypt만 사용합니다.</li>
+    </ul>
+  </section>
+
+  <section class="sec" id="c2">
+    <h2>요구 기능 명세</h2>
+    <p>사용자 요청의 8개 핵심 기능을 입력 경로, 처리 방식, 저장 결과, 구현 단계로 정리합니다. 모든 기능은 개인·가족 단위 공유 DB(<code>household_id</code>)를 공통 기반으로 동작합니다.</p>
+
+    <div class="tbl-wrap">
+      <table>
+        <caption>표 1 요구 기능 및 구현 단계 매핑</caption>
+        <thead>
+          <tr>
+            <th scope="col">구분</th>
+            <th scope="col">기능 요약</th>
+            <th scope="col">입력</th>
+            <th scope="col">핵심 처리 및 저장 결과</th>
+            <th scope="col" class="num">구현 단계</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">ㄱ. 링크 공유 수집</th>
+            <td>SNS·유튜브·온라인 쇼핑몰 링크를 앱에 공유하면 상품 정보 자동 추출·저장</td>
+            <td>OS 공유 시트 URL</td>
+            <td>메타데이터/본문 파싱 + 멀티모달 LLM 정규화 → 제품명, 상세 모델명, 가격, 할인 기간, 자동 태그 DB 저장</td>
+            <td class="num">3단계</td>
+          </tr>
+          <tr>
+            <th scope="row">ㄴ. 사진 최저가 검색</th>
+            <td>앱에 상품 사진을 저장하면 온라인·오프라인 최저가를 검색해 DB에 저장</td>
+            <td>앨범 사진 또는 촬영 이미지</td>
+            <td>상품 식별(OCR/비전) → 네이버 쇼핑 API(추후 멀티 채널) 최저가 조회 + DB 오프라인 기록 결합 저장</td>
+            <td class="num">2단계</td>
+          </tr>
+          <tr>
+            <th scope="row">ㄷ. 가격표·위치 추출</th>
+            <td>사진의 태그·가격표 가격 정보와 촬영 위치(EXIF GPS/매장)를 추출해 DB 저장</td>
+            <td>상품 태그·가격표 사진</td>
+            <td>온디바이스 OCR(가격·단위·상품명) + EXIF GPS/역지오코딩(매장/지역) 추출 → <code>price_records</code> 저장</td>
+            <td class="num">2단계</td>
+          </tr>
+          <tr>
+            <th scope="row">ㄹ. 현장 최저가 판정</th>
+            <td>앱 카메라로 상품 태그·사진을 찍으면 DB 저장 상품과 비교해 최저가 여부 확인</td>
+            <td>실시간 카메라 촬영</td>
+            <td>OCR/모델명·유사 상품 매칭 → 현재 촬영가 vs DB 온라인/오프라인 최저가 즉시 비교(최저가·비쌈·신규 판정)</td>
+            <td class="num">2단계</td>
+          </tr>
+          <tr>
+            <th scope="row">ㅁ. 장보기 목록 분류</th>
+            <td>장볼거리를 등록하면 인터넷 최저가와 기존 DB(ㄱ~ㄹ)를 합쳐 온/오프라인 구매 분류</td>
+            <td>장보기 항목 텍스트 또는 기존 상품 선택</td>
+            <td>인터넷 최저가(배송비 포함 기준) vs DB 오프라인 최근가·매장 위치 비교 → <b>오프라인 구매 / 온라인 구매</b> 탭 분류 및 기존 평가 표시</td>
+            <td class="num">4단계</td>
+          </tr>
+          <tr>
+            <th scope="row">ㅂ. SNS형 자동 태그</th>
+            <td>기존 <code>#태그</code>를 우선 재사용하고, 신규 태그 추가 시 기존 DB 상품에도 자동 부착</td>
+            <td>자동 분류 결과 또는 사용자 신규 태그 입력</td>
+            <td>기존 태그 목록 우선 매칭. 신규 태그(예: <code>#주방세제</code>) 생성 시 Redis 비동기 큐가 기존 DB를 탐색해 적합한 상품에 자동 부착</td>
+            <td class="num">4단계</td>
+          </tr>
+          <tr>
+            <th scope="row">ㅅ. 상품 평가</th>
+            <td>DB 상품에 별점·재구매 의사·메모를 남겨 다음 구매 시 참고</td>
+            <td>별점(1~5), 재구매 여부, 한줄 메모</td>
+            <td>가족 구성원별 평가 저장. 현장 스캔 결과(ㄹ)와 장보기 목록(ㅁ)에 평균 별점·재구매 배지 노출</td>
+            <td class="num">4단계</td>
+          </tr>
+          <tr>
+            <th scope="row">ㅇ. 주기적 최저가 알림</th>
+            <td>사용자가 선택한 상품의 최저가를 주기적으로 재검색해 갱신 시 푸시 알림</td>
+            <td>감시 토글 ON, 선택적 목표가</td>
+            <td>Dokploy Cron 워커가 주기 검색 → 기존 최저가 또는 목표가 하회 시 FCM 무료 푸시 발송</td>
+            <td class="num">5단계</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="sec" id="c3">
+    <h2>기술 스택 및 아키텍처</h2>
+
+    <h3>모바일 앱 프레임워크 — Rust 기반 선택</h3>
+    <aside class="note note-info">
+      <p class="note-title"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg>Rust 통일 이점</p>
+      <p>앱 코어와 Dokploy 백엔드 워커를 모두 Rust로 작성하면 <code>crates/shared</code>에서 도메인 모델, 가격 파서, 태그 정규화 규칙을 그대로 공유할 수 있습니다.</p>
+    </aside>
+    <p><b>Tauri v2 Mobile을 주 추천안으로 채택합니다.</b> 카메라 촬영, OS 공유 시트(iOS Share Extension / Android Intent), 온디바이스 OCR(Apple Vision / ML Kit), FCM 푸시 같은 모바일 네이티브 기능을 안정적으로 붙이면서 비즈니스 로직과 로컬 캐시·이미지 전처리를 Rust로 작성할 수 있는 가장 현실적인 구성입니다.</p>
+
+    <div class="tbl-wrap">
+      <table>
+        <caption>표 2 Rust 기반 모바일 앱 기술 선택지 비교</caption>
+        <thead>
+          <tr>
+            <th scope="col">후보</th>
+            <th scope="col">구조</th>
+            <th scope="col">카메라·공유 시트·OCR 연동</th>
+            <th scope="col">Rust 공유 범위</th>
+            <th scope="col">초기 복잡도</th>
+            <th scope="col">판정</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Tauri v2 Mobile</th>
+            <td>Rust 코어 + 얇은 Svelte/TS WebView UI + Swift/Kotlin 플러그인</td>
+            <td>공식 모바일 플러그인 구조로 네이티브 브릿지 구현 용이</td>
+            <td>코어·API·EXIF·이미지 리사이즈·백엔드 공용 크레이트</td>
+            <td>낮음~중간</td>
+            <td><b>추천 (1안)</b></td>
+          </tr>
+          <tr>
+            <th scope="row">Flutter + flutter_rust_bridge</th>
+            <td>Flutter UI + Rust 공유 라이브러리</td>
+            <td>Flutter 플러그인 생태계 풍부</td>
+            <td>도메인 로직·파서 (UI는 Dart 별도 관리)</td>
+            <td>중간 (FFI 빌드 파이프라인 추가)</td>
+            <td>대안 (UI 애니메이션 중시 시)</td>
+          </tr>
+          <tr>
+            <th scope="row">Dioxus Mobile</th>
+            <td>순수 Rust UI (RSX)</td>
+            <td>Share Extension·온디바이스 OCR 등 모바일 브릿지 성숙도 낮음</td>
+            <td>전체 Rust</td>
+            <td>높음 (네이티브 직접 구현 부담)</td>
+            <td>비추천</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>하이브리드 백엔드 및 인프라 구성</h3>
+    <p><b>Supabase Cloud(Free)와 Oracle Always Free(<code>dokploy.hashcode.click</code>)로 역할을 분리합니다.</b> Supabase는 인증과 500 MB 이내의 구조화 메타데이터에 집중하고, 트래픽·디스크·장시간 워커·Cron·이미지 저장은 Oracle Always Free(디스크 200 GB, 월 10 TB 무료 트래픽)가 담당합니다.</p>
+
+    <figure>
+      <svg class="chart" viewBox="0 0 880 310" role="img" aria-labelledby="cap-arch">
+        <!-- Mobile Client -->
+        <rect class="fr b" x="12" y="20" width="180" height="220" rx="6"/>
+        <text class="bd" x="102" y="44" text-anchor="middle">ScanFit 모바일 앱</text>
+        <text class="dim sm" x="102" y="60" text-anchor="middle">Tauri v2 (Rust + 얇은 UI)</text>
+        <rect class="pn" x="24" y="74" width="156" height="32" rx="4"/>
+        <text class="sm" x="102" y="94" text-anchor="middle">카메라 · 온디바이스 OCR</text>
+        <rect class="pn" x="24" y="114" width="156" height="32" rx="4"/>
+        <text class="sm" x="102" y="134" text-anchor="middle">OS 공유 시트 (URL 수신)</text>
+        <rect class="pn" x="24" y="154" width="156" height="32" rx="4"/>
+        <text class="sm" x="102" y="174" text-anchor="middle">EXIF GPS · 이미지 압축</text>
+        <rect class="pn" x="24" y="194" width="156" height="32" rx="4"/>
+        <text class="sm" x="102" y="214" text-anchor="middle">FCM 푸시 수신</text>
+
+        <!-- Arrows Client -> Supabase / Dokploy -->
+        <line class="ln" x1="192" y1="70" x2="254" y2="70"/><path class="ah" d="M254 65 262 70 254 75Z"/>
+        <text class="dim sm" x="227" y="62" text-anchor="middle">Auth/조회</text>
+        <line class="ln" x1="192" y1="175" x2="254" y2="175"/><path class="ah" d="M254 170 262 175 254 180Z"/>
+        <text class="dim sm" x="227" y="167" text-anchor="middle">업로드/분석</text>
+
+        <!-- Supabase Cloud -->
+        <rect class="fr a" x="262" y="20" width="244" height="106" rx="6"/>
+        <text class="bd" x="384" y="42" text-anchor="middle">Supabase Cloud (Free · 서울)</text>
+        <text class="dim sm" x="384" y="58" text-anchor="middle">ap-northeast-2 · 500 MB 메타데이터 전용</text>
+        <rect class="pn" x="276" y="68" width="104" height="44" rx="4"/>
+        <text class="sm" x="328" y="88" text-anchor="middle">Auth · RLS</text>
+        <text class="dim sm" x="328" y="103" text-anchor="middle">가족 단위 공유</text>
+        <rect class="pn" x="390" y="68" width="104" height="44" rx="4"/>
+        <text class="sm" x="442" y="88" text-anchor="middle">PostgreSQL</text>
+        <text class="dim sm" x="442" y="103" text-anchor="middle">Pooler :6543</text>
+
+        <!-- Dokploy Oracle Always Free -->
+        <rect class="fr c" x="262" y="142" width="388" height="132" rx="6"/>
+        <text class="bd" x="456" y="164" text-anchor="middle">Dokploy (dokploy.hashcode.click · Oracle Always Free)</text>
+        <text class="dim sm" x="456" y="180" text-anchor="middle">Traefik HTTPS · 볼륨 200 GB 이내 · 추가 과금 $0</text>
+        <rect class="pn" x="274" y="192" width="116" height="68" rx="4"/>
+        <text class="bd sm" x="332" y="210" text-anchor="middle">Rust Axum API</text>
+        <text class="dim sm" x="332" y="226" text-anchor="middle">링크·OCR·최저가</text>
+        <text class="dim sm" x="332" y="242" text-anchor="middle">태그·Cron·백업</text>
+        <rect class="pn" x="398" y="192" width="116" height="68" rx="4"/>
+        <text class="bd sm" x="456" y="210" text-anchor="middle">Redis</text>
+        <text class="dim sm" x="456" y="226" text-anchor="middle">결과 캐시 6~12h</text>
+        <text class="dim sm" x="456" y="242" text-anchor="middle">비동기 작업 큐</text>
+        <rect class="pn" x="522" y="192" width="116" height="68" rx="4"/>
+        <text class="bd sm" x="580" y="210" text-anchor="middle">이미지 볼륨</text>
+        <text class="dim sm" x="580" y="226" text-anchor="middle">WebP + 400px 썸네일</text>
+        <text class="dim sm" x="580" y="242" text-anchor="middle">장기 캐시 서빙</text>
+
+        <!-- Vertical link Dokploy <-> Supabase -->
+        <line class="ln" x1="384" y1="142" x2="384" y2="132"/><path class="ah" d="M379 134 384 126 389 134Z"/>
+        <text class="dim sm" x="456" y="137" text-anchor="middle">Pooler :6543 / pg_dump</text>
+
+        <!-- External APIs -->
+        <rect class="fr f" x="688" y="20" width="180" height="190" rx="6"/>
+        <text class="bd" x="778" y="42" text-anchor="middle">외부 API · 채널</text>
+        <rect class="pn" x="700" y="54" width="156" height="32" rx="4"/>
+        <text class="sm" x="778" y="74" text-anchor="middle">네이버 쇼핑 검색 API</text>
+        <rect class="pn" x="700" y="94" width="156" height="32" rx="4"/>
+        <text class="sm" x="778" y="114" text-anchor="middle">Gemini / OpenAI LLM</text>
+        <rect class="pn" x="700" y="134" width="156" height="32" rx="4"/>
+        <text class="sm" x="778" y="154" text-anchor="middle">FCM (무료 푸시)</text>
+        <rect class="later" x="700" y="172" width="156" height="28" rx="4"/>
+        <text class="dim sm" x="778" y="190" text-anchor="middle">쿠팡·다나와 (후속)</text>
+
+        <!-- Arrow Dokploy -> External APIs -->
+        <line class="ln" x1="650" y1="168" x2="680" y2="120"/><path class="ah" d="M675 119 686 112 684 124Z"/>
+
+        <!-- Future R2 -->
+        <rect class="later" x="688" y="226" width="180" height="48" rx="6"/>
+        <text class="dim sm" x="778" y="247" text-anchor="middle">Cloudflare R2 (향후 확장)</text>
+        <text class="dim sm" x="778" y="263" text-anchor="middle">용량 급증 시에만 분리</text>
+        <line class="ln" x1="638" y1="250" x2="688" y2="250"/>
+
+        <!-- Legend -->
+        <rect class="fr b" x="12" y="290" width="12" height="12" rx="2"/><text class="sm" x="30" y="300">모바일 앱</text>
+        <rect class="fr a" x="112" y="290" width="12" height="12" rx="2"/><text class="sm" x="130" y="300">Supabase Cloud</text>
+        <rect class="fr c" x="252" y="290" width="12" height="12" rx="2"/><text class="sm" x="270" y="300">Dokploy (Oracle Free)</text>
+        <rect class="fr f" x="430" y="290" width="12" height="12" rx="2"/><text class="sm" x="448" y="300">외부 API</text>
+        <rect class="later" x="530" y="290" width="12" height="12" rx="2"/><text class="sm" x="548" y="300">후속 확장(초기 미도입)</text>
+      </svg>
+      <figcaption>
+        <p id="cap-arch">그림 1 ScanFit 하이브리드 시스템 아키텍처</p>
+        <button type="button" class="btn" data-zoom>확대</button>
+      </figcaption>
+    </figure>
+
+    <h3>추출·최저가 검색 3계층 파이프라인</h3>
+    <p>온디바이스 OCR, 멀티모달 LLM, 국내 멀티 채널 검색을 한 번에 복잡하게 얽지 않고 <b>비용이 낮은 계층부터 순차 적용하는 3계층 파이프라인</b>으로 수용합니다.</p>
+    <ol class="steps">
+      <li><b>1계층 — 온디바이스 1차 추출(무료·즉시).</b> 기기 내 Apple Vision(iOS) / ML Kit(Android)로 가격표 숫자·상품 텍스트·바코드를 읽고, 이미지 EXIF에서 촬영 좌표(GPS)와 시각을 추출합니다. 명확한 가격표 비교(기능 ㄹ)는 LLM 호출 없이 즉시 처리합니다.</li>
+      <li><b>2계층 — 멀티모달 LLM 정규화(비정형 입력 전용).</b> SNS·유튜브·쇼핑몰 공유 링크(기능 ㄱ)나 OCR만으로 상품명·모델명·할인 기간이 불분명한 사진은 Dokploy 워커가 Gemini/OpenAI 멀티모달 API에 JSON 스키마 출력으로 요청해 정규화합니다.</li>
+      <li><b>3계층 — 최저가 검색 어댑터(네이버 우선 → 멀티 채널 확장).</b> 백엔드에 <code>PriceSource</code> Rust 트레이트를 두고, 초기에는 공식 API가 안정적인 <b>네이버 쇼핑 검색 API</b>만 구현합니다. 이후 실사용에서 필요성이 확인된 채널(쿠팡 파트너스 API, 다나와 등)을 동일 트레이트 구현체로 추가하며, 모든 결과는 Redis에 6~12시간 캐싱합니다.</li>
+    </ol>
+  </section>
+
+  <section class="sec" id="c4">
+    <h2>데이터 모델</h2>
+    <p>Supabase PostgreSQL에는 구조화된 메타데이터와 오라클 이미지 URL만 저장해 Free 플랜 500 MB 한도 안에서 장기간 여유 있게 운용합니다. 가족 구성원은 <code>household_id</code> 기반 RLS 정책으로 동일 데이터를 공유합니다.</p>
+
+    <div class="tbl-wrap">
+      <table>
+        <caption>표 3 핵심 테이블 구성 (PostgreSQL / Supabase)</caption>
+        <thead>
+          <tr>
+            <th scope="col">테이블</th>
+            <th scope="col">역할</th>
+            <th scope="col">주요 컬럼</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row"><code>households</code> / <code>household_members</code></th>
+            <td>가족 그룹 및 구성원 권한</td>
+            <td><code>id</code>, <code>name</code>, <code>user_id</code>, <code>role</code> (RLS 기준키)</td>
+          </tr>
+          <tr>
+            <th scope="row"><code>products</code></th>
+            <td>정규화된 상품 마스터</td>
+            <td><code>id</code>, <code>household_id</code>, <code>name</code>, <code>model_code</code>, <code>brand</code>, <code>thumb_url</code>, <code>lowest_online_price</code>, <code>lowest_offline_price</code>, <code>avg_rating</code></td>
+          </tr>
+          <tr>
+            <th scope="row"><code>price_records</code></th>
+            <td>온/오프라인 가격·할인·위치 이력</td>
+            <td><code>id</code>, <code>product_id</code>, <code>channel</code>(online/offline), <code>price</code>, <code>shipping_fee</code>, <code>discount_until</code>, <code>store_name</code>, <code>lat</code>, <code>lng</code>, <code>source_url</code>, <code>photo_url</code>, <code>recorded_at</code></td>
+          </tr>
+          <tr>
+            <th scope="row"><code>tags</code> / <code>product_tags</code></th>
+            <td>SNS형 <code>#태그</code> 및 자동 재분류</td>
+            <td><code>id</code>, <code>household_id</code>, <code>name</code>(예: <code>주방세제</code>), <code>source</code>(manual/auto), <code>last_backfilled_at</code></td>
+          </tr>
+          <tr>
+            <th scope="row"><code>product_reviews</code></th>
+            <td>상품 평가 및 재구매 참고</td>
+            <td><code>id</code>, <code>product_id</code>, <code>user_id</code>, <code>rating</code>(1~5), <code>repurchase</code>(bool), <code>memo</code>, <code>updated_at</code></td>
+          </tr>
+          <tr>
+            <th scope="row"><code>shopping_list_items</code></th>
+            <td>장보기 목록 및 구매 채널 추천</td>
+            <td><code>id</code>, <code>household_id</code>, <code>product_id</code>(nullable), <code>keyword</code>, <code>recommended_channel</code>(online/offline), <code>best_online_price</code>, <code>best_offline_price</code>, <code>checked</code></td>
+          </tr>
+          <tr>
+            <th scope="row"><code>price_watches</code></th>
+            <td>주기적 최저가 감시 대상</td>
+            <td><code>id</code>, <code>product_id</code>, <code>target_price</code>(nullable), <code>last_notified_price</code>, <code>check_interval_hours</code>, <code>active</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>신규 태그 백그라운드 재분류 흐름</h3>
+    <aside class="note note-caution">
+      <p class="note-title"><svg class="ic" aria-hidden="true"><use href="#i-caution"/></svg>비용·성능 가드</p>
+      <p>백그라운드 재분류 시 기존 상품 전체를 매번 LLM에 보내지 않습니다. 먼저 PostgreSQL <code>pg_trgm</code> 유사도·키워드 매칭으로 후보군(상위 30~50건)을 좁힌 뒤, 필요한 후보만 경량 분류 요청을 보냅니다.</p>
+    </aside>
+    <p><b>기존 태그 우선 재사용, 신규 태그만 비동기 소급 적용합니다.</b> 상품 등록 시 기존 <code>tags</code> 목록을 프롬프트와 자동완성에 우선 제공합니다. 목록에 없는 새 태그(예: <code>#주방세제</code>)가 추가되면 Dokploy 워커가 Redis 큐에 <code>tag_backfill</code> 작업을 적재하고, 기존 DB의 미분류·관련 상품을 탐색해 <code>product_tags</code>에 <code>source = 'auto'</code>로 부착합니다.</p>
+
+    <pre class="code" data-label="SQL" tabindex="0" translate="no"><code><span class="k">create table</span> products (
+  id uuid <span class="k">primary key default</span> gen_random_uuid(),
+  household_id uuid <span class="k">not null references</span> households(id),
+  name text <span class="k">not null</span>,
+  model_code text,
+  thumb_url text,
+  lowest_online_price integer,
+  lowest_offline_price integer,
+  created_at timestamptz <span class="k">default</span> now()
+);
+
+<span class="k">create table</span> tags (
+  id uuid <span class="k">primary key default</span> gen_random_uuid(),
+  household_id uuid <span class="k">not null references</span> households(id),
+  name text <span class="k">not null</span>,
+  last_backfilled_at timestamptz,
+  <span class="k">unique</span> (household_id, name)
+);</code></pre>
+  </section>
+
+  <section class="sec" id="c5">
+    <h2>화면 흐름 및 와이어프레임</h2>
+    <p>하단 탭은 <b>홈(DB) · 스캔(카메라) · 장보기 · 알림/설정</b> 4개로 단순하게 구성합니다. 외부 앱(인스타그램·유튜브·쿠팡 등)에서 링크를 공유하면 별도 탐색 없이 공유 수신 시트가 즉시 열립니다.</p>
+
+    <h3>수집 및 현장 최저가 비교 화면 (기능 ㄱ·ㄴ·ㄷ·ㄹ)</h3>
+    <figure class="wf">
+      <svg class="chart wf" viewBox="0 0 880 410" role="img" aria-labelledby="cap-wf1">
+        <!-- Phone 1: Home / Product DB -->
+        <rect class="fr" x="10" y="10" width="270" height="390" rx="14"/>
+        <rect class="pn" x="10" y="10" width="270" height="40" rx="6"/>
+        <text class="bd" x="26" y="35">ScanFit</text>
+        <rect class="tag-on" x="196" y="21" width="72" height="18" rx="9"/>
+        <text class="inv sm" x="232" y="34" text-anchor="middle">가족 공유</text>
+
+        <!-- Search bar -->
+        <rect class="pn" x="24" y="60" width="242" height="28" rx="4"/>
+        <text class="dim sm" x="36" y="78">상품명, 모델명, #태그 검색</text>
+
+        <!-- Tag chips -->
+        <rect class="tag-on" x="24" y="96" width="44" height="20" rx="10"/><text class="inv sm" x="46" y="110" text-anchor="middle">전체</text>
+        <rect class="tag" x="74" y="96" width="66" height="20" rx="10"/><text class="dim sm" x="107" y="110" text-anchor="middle">#주방세제</text>
+        <rect class="tag" x="146" y="96" width="54" height="20" rx="10"/><text class="dim sm" x="173" y="110" text-anchor="middle">#생필품</text>
+        <rect class="tag" x="206" y="96" width="60" height="20" rx="10"/><text class="dim sm" x="236" y="110" text-anchor="middle">#소형가전</text>
+        <circle class="no" cx="266" cy="96" r="9"/><text class="no-t" x="266" y="100">1</text>
+
+        <!-- Product list items -->
+        <rect class="pn" x="24" y="128" width="242" height="68" rx="4"/>
+        <rect class="sk" x="32" y="136" width="52" height="52" rx="4"/>
+        <text class="bd sm" x="92" y="150">자연퐁 베이킹소다 1.2L</text>
+        <text class="dim sm" x="92" y="166">온라인 4,900원 · 마트 5,500원</text>
+        <text class="dim sm" x="92" y="182">#주방세제  ★ 4.5 (재구매)</text>
+
+        <rect class="pn" x="24" y="204" width="242" height="68" rx="4"/>
+        <rect class="sk" x="32" y="212" width="52" height="52" rx="4"/>
+        <text class="bd sm" x="92" y="226">필립스 전기면도기 S5588</text>
+        <text class="dim sm" x="92" y="242">할인 ~01/15 · 89,000원</text>
+        <text class="dim sm" x="92" y="258">#소형가전  알림 감시중</text>
+
+        <rect class="pn" x="24" y="280" width="242" height="64" rx="4"/>
+        <rect class="sk" x="32" y="288" width="52" height="48" rx="4"/>
+        <text class="bd sm" x="92" y="302">삼다수 2L x 12</text>
+        <text class="dim sm" x="92" y="318">오프라인 최저 10,800원</text>
+        <text class="dim sm" x="92" y="334">#생수  이마트 성수점</text>
+
+        <!-- Bottom Nav -->
+        <line class="ln" x1="10" y1="356" x2="280" y2="356"/>
+        <text class="bd sm" x="44" y="382" text-anchor="middle">홈</text>
+        <text class="dim sm" x="111" y="382" text-anchor="middle">스캔</text>
+        <text class="dim sm" x="178" y="382" text-anchor="middle">장보기</text>
+        <text class="dim sm" x="245" y="382" text-anchor="middle">알림</text>
+
+        <!-- Phone 2: Camera Scan & Instant Lowest Price Check (ㄹ, ㄷ) -->
+        <rect class="fr" x="305" y="10" width="270" height="390" rx="14"/>
+        <rect class="pn" x="305" y="10" width="270" height="40" rx="6"/>
+        <text class="bd" x="321" y="35">현장 스캔 · 최저가 확인</text>
+        <rect class="tag" x="498" y="21" width="64" height="18" rx="9"/>
+        <text class="dim sm" x="530" y="34" text-anchor="middle">GPS ON</text>
+
+        <!-- Camera viewfinder -->
+        <rect class="pn" x="319" y="60" width="242" height="150" rx="6"/>
+        <rect class="hot" x="348" y="88" width="184" height="84" rx="4"/>
+        <text class="bd sm" x="440" y="122" text-anchor="middle">가격표 / 상품 태그 프레임</text>
+        <text class="dim sm" x="440" y="142" text-anchor="middle">OCR 인식: 5,200원 · 자연퐁 1.2L</text>
+        <text class="dim sm" x="440" y="158" text-anchor="middle">위치: 이마트 성수점 (EXIF)</text>
+        <circle class="no" cx="348" cy="88" r="9"/><text class="no-t" x="348" y="92">2</text>
+
+        <!-- Instant comparison result card -->
+        <rect class="fr a" x="319" y="220" width="242" height="114" rx="6"/>
+        <rect class="tag-on" x="331" y="232" width="106" height="20" rx="10"/>
+        <text class="inv sm" x="384" y="246" text-anchor="middle">온라인이 300원 저렴</text>
+        <text class="bd sm" x="331" y="272">현재 촬영가: 5,200원</text>
+        <text class="dim sm" x="331" y="290">DB 온라인 최저: 4,900원 (네이버)</text>
+        <text class="dim sm" x="331" y="306">DB 오프라인 최저: 5,500원 (갱신됨)</text>
+        <text class="dim sm" x="331" y="322">가족 평가: ★ 4.5 · 재구매 추천</text>
+        <circle class="no" cx="561" cy="220" r="9"/><text class="no-t" x="561" y="224">3</text>
+
+        <!-- Action buttons -->
+        <rect class="ghost" x="319" y="346" width="114" height="36" rx="4"/>
+        <text class="sm" x="376" y="368" text-anchor="middle">다시 촬영</text>
+        <rect class="pri" x="443" y="346" width="118" height="36" rx="4"/>
+        <text class="pri-t sm" x="502" y="368" text-anchor="middle">가격 기록 저장</text>
+
+        <!-- Phone 3: Share Sheet Ingestion (ㄱ) -->
+        <rect class="fr" x="600" y="10" width="270" height="390" rx="14"/>
+        <rect class="pn" x="600" y="10" width="270" height="40" rx="6"/>
+        <text class="bd" x="616" y="35">링크 공유 수신 (자동 추출)</text>
+
+        <!-- Source badge -->
+        <rect class="pn" x="614" y="60" width="242" height="38" rx="4"/>
+        <text class="dim sm" x="624" y="76">출처: YouTube / Instagram / 쇼핑몰</text>
+        <text class="sm" x="624" y="91">https://youtu.be/example-review</text>
+
+        <!-- Extracted fields -->
+        <rect class="pn" x="614" y="108" width="242" height="148" rx="4"/>
+        <text class="dim sm" x="624" y="126">제품명</text>
+        <text class="bd sm" x="624" y="142">필립스 전기면도기 5000 시리즈</text>
+        <line class="ln" x1="624" y1="150" x2="846" y2="150"/>
+        <text class="dim sm" x="624" y="166">상세 모델명</text>
+        <text class="sm" x="624" y="182">S5588/30</text>
+        <line class="ln" x1="624" y1="190" x2="846" y2="190"/>
+        <text class="dim sm" x="624" y="206">가격 / 할인 기간</text>
+        <text class="bd sm" x="624" y="222">89,000원 (할인 01/01 ~ 01/15)</text>
+        <text class="dim sm" x="624" y="242">온라인 최저가 동시 조회 완료</text>
+        <circle class="no" cx="856" cy="108" r="9"/><text class="no-t" x="856" y="112">4</text>
+
+        <!-- Auto tags -->
+        <text class="dim sm" x="614" y="274">자동 분류 태그 (기존 태그 우선)</text>
+        <rect class="tag-on" x="614" y="282" width="66" height="22" rx="11"/><text class="inv sm" x="647" y="297" text-anchor="middle">#소형가전</text>
+        <rect class="tag" x="686" y="282" width="62" height="22" rx="11"/><text class="dim sm" x="717" y="297" text-anchor="middle">+ #면도기</text>
+        <text class="dim sm" x="614" y="322">신규 태그 추가 시 기존 DB 자동 분류</text>
+
+        <rect class="ghost" x="614" y="346" width="90" height="36" rx="4"/>
+        <text class="sm" x="659" y="368" text-anchor="middle">수정</text>
+        <rect class="pri" x="714" y="346" width="142" height="36" rx="4"/>
+        <text class="pri-t sm" x="785" y="368" text-anchor="middle">DB에 저장</text>
+      </svg>
+      <figcaption>
+        <p id="cap-wf1">그림 2 와이어프레임 1 — 홈(DB), 현장 스캔 최저가 비교, 외부 링크 공유 수신</p>
+        <button type="button" class="btn" data-zoom>확대</button>
+      </figcaption>
+    </figure>
+
+    <ul>
+      <li><b>① SNS형 태그 필터.</b> 기존 <code>#태그</code> 칩으로 가족 DB 상품을 즉시 걸러봅니다.</li>
+      <li><b>② 온디바이스 OCR + EXIF 위치 추출.</b> 카메라로 가격표·상품 태그를 비추면 기기 내에서 가격과 텍스트를 1차 인식하고 촬영 위치(매장명)를 함께 잡습니다.</li>
+      <li><b>③ 실시간 최저가 판정 카드.</b> 촬영 즉시 DB의 온라인/오프라인 최저가 및 가족 평가(별점·재구매 의사)와 대조해 지금 살지 말지를 한눈에 보여줍니다.</li>
+      <li><b>④ 링크 공유 자동 추출.</b> 유튜브·인스타그램·쇼핑몰에서 공유 버튼을 누르면 백엔드가 제품명·상세 모델명·가격·할인 기간을 채워 확인 화면을 띄웁니다.</li>
+    </ul>
+
+    <h3>장보기 분류, 상품 상세·평가 및 태그 재분류 화면 (기능 ㅁ·ㅂ·ㅅ·ㅇ)</h3>
+    <figure class="wf">
+      <svg class="chart wf" viewBox="0 0 880 410" role="img" aria-labelledby="cap-wf2">
+        <!-- Phone 4: Shopping List (ㅁ) -->
+        <rect class="fr" x="10" y="10" width="270" height="390" rx="14"/>
+        <rect class="pn" x="10" y="10" width="270" height="40" rx="6"/>
+        <text class="bd" x="26" y="35">장보기 목록</text>
+        <rect class="pri" x="206" y="19" width="62" height="22" rx="4"/>
+        <text class="pri-t sm" x="237" y="34" text-anchor="middle">+ 추가</text>
+
+        <!-- Segment tabs -->
+        <rect class="tag-on" x="24" y="60" width="118" height="26" rx="4"/>
+        <text class="inv sm" x="83" y="77" text-anchor="middle">오프라인 살 것 (2)</text>
+        <rect class="tag" x="148" y="60" width="118" height="26" rx="4"/>
+        <text class="dim sm" x="207" y="77" text-anchor="middle">온라인 살 것 (3)</text>
+        <circle class="no" cx="145" cy="60" r="9"/><text class="no-t" x="145" y="64">5</text>
+
+        <!-- Offline section items -->
+        <rect class="pn" x="24" y="98" width="242" height="82" rx="4"/>
+        <rect class="fr" x="34" y="110" width="14" height="14" rx="2"/>
+        <text class="bd sm" x="56" y="121">삼다수 2L x 12</text>
+        <text class="dim sm" x="56" y="139">오프라인 10,800원 (이마트 성수)</text>
+        <text class="dim sm" x="56" y="155">온라인 최저 12,400원 (배송비 포함)</text>
+        <text class="dim sm" x="56" y="171">기존 DB 연동 · ★ 5.0 재구매</text>
+
+        <rect class="pn" x="24" y="188" width="242" height="72" rx="4"/>
+        <rect class="fr" x="34" y="200" width="14" height="14" rx="2"/>
+        <text class="bd sm" x="56" y="211">서울우유 1L</text>
+        <text class="dim sm" x="56" y="229">오프라인 2,890원 (동네 마트)</text>
+        <text class="dim sm" x="56" y="245">온라인 대비 1,100원 절약</text>
+
+        <!-- Online preview divider -->
+        <line class="ln" x1="24" y1="274" x2="266" y2="274"/>
+        <text class="dim sm" x="24" y="292">온라인 구매 추천 요약</text>
+        <rect class="pn" x="24" y="300" width="242" height="46" rx="4"/>
+        <text class="bd sm" x="34" y="318">자연퐁 1.2L 외 2건</text>
+        <text class="dim sm" x="34" y="336">인터넷 최저가 합계 23,400원 (바로 이동)</text>
+
+        <line class="ln" x1="10" y1="356" x2="280" y2="356"/>
+        <text class="dim sm" x="44" y="382" text-anchor="middle">홈</text>
+        <text class="dim sm" x="111" y="382" text-anchor="middle">스캔</text>
+        <text class="bd sm" x="178" y="382" text-anchor="middle">장보기</text>
+        <text class="dim sm" x="245" y="382" text-anchor="middle">알림</text>
+
+        <!-- Phone 5: Product Detail + Rating + Price Watch (ㅅ, ㅇ) -->
+        <rect class="fr" x="305" y="10" width="270" height="390" rx="14"/>
+        <rect class="pn" x="305" y="10" width="270" height="40" rx="6"/>
+        <text class="bd" x="321" y="35">← 상품 상세</text>
+        <rect class="tag-on" x="488" y="21" width="74" height="18" rx="9"/>
+        <text class="inv sm" x="525" y="34" text-anchor="middle">감시 ON</text>
+
+        <!-- Header summary -->
+        <rect class="sk" x="319" y="60" width="64" height="64" rx="4"/>
+        <text class="bd sm" x="392" y="76">자연퐁 베이킹소다 1.2L</text>
+        <text class="dim sm" x="392" y="92">모델: ZP-BS-1200</text>
+        <rect class="tag" x="392" y="100" width="62" height="18" rx="9"/><text class="dim sm" x="423" y="113" text-anchor="middle">#주방세제</text>
+        <rect class="tag" x="458" y="100" width="52" height="18" rx="9"/><text class="dim sm" x="484" y="113" text-anchor="middle">#생필품</text>
+
+        <!-- Price history -->
+        <rect class="pn" x="319" y="134" width="242" height="84" rx="4"/>
+        <text class="bd sm" x="331" y="152">온/오프라인 가격 이력</text>
+        <text class="sm" x="331" y="172">온라인 최저  4,900원 (네이버 · 01/01)</text>
+        <text class="dim sm" x="331" y="190">오프라인     5,200원 (이마트 성수)</text>
+        <text class="dim sm" x="331" y="208">오프라인     5,500원 (홈플러스)</text>
+
+        <!-- Rating box (ㅅ) -->
+        <rect class="fr b" x="319" y="228" width="242" height="74" rx="4"/>
+        <text class="bd sm" x="331" y="246">가족 평가 · 다음 구매 참고</text>
+        <text class="sm" x="331" y="264">★★★★☆ (4.5)  ·  재구매 의사: 있음</text>
+        <text class="dim sm" x="331" y="284">"세정력 무난, 리필팩이 더 저렴함"</text>
+        <circle class="no" cx="319" cy="228" r="9"/><text class="no-t" x="319" y="232">6</text>
+
+        <!-- Watch toggle (ㅇ) -->
+        <rect class="fr a" x="319" y="312" width="242" height="74" rx="4"/>
+        <text class="bd sm" x="331" y="330">주기적 최저가 알림</text>
+        <text class="dim sm" x="331" y="348">12시간마다 검색 · 4,700원 이하 시 푸시</text>
+        <rect class="pri" x="331" y="356" width="106" height="22" rx="4"/>
+        <text class="pri-t sm" x="384" y="371" text-anchor="middle">장보기 담기</text>
+        <rect class="ghost" x="445" y="356" width="104" height="22" rx="4"/>
+        <text class="sm" x="497" y="371" text-anchor="middle">목표가 수정</text>
+        <circle class="no" cx="561" cy="312" r="9"/><text class="no-t" x="561" y="316">7</text>
+
+        <!-- Phone 6: Tag Management & Background Backfill (ㅂ) -->
+        <rect class="fr" x="600" y="10" width="270" height="390" rx="14"/>
+        <rect class="pn" x="600" y="10" width="270" height="40" rx="6"/>
+        <text class="bd" x="616" y="35">태그 관리 · 자동 재분류</text>
+
+        <rect class="pn" x="614" y="60" width="242" height="30" rx="4"/>
+        <text class="dim sm" x="624" y="79">새 태그 추가 (예: #주방세제)</text>
+
+        <!-- Backfill status banner -->
+        <rect class="fr c" x="614" y="102" width="242" height="66" rx="4"/>
+        <text class="bd sm" x="626" y="120">#주방세제 백그라운드 탐색 완료</text>
+        <text class="dim sm" x="626" y="138">기존 DB 4개 상품에 태그 자동 부착</text>
+        <text class="dim sm" x="626" y="154">자동 부착 항목은 클릭해 해제 가능</text>
+        <circle class="no" cx="614" cy="102" r="9"/><text class="no-t" x="614" y="106">8</text>
+
+        <!-- Tag list -->
+        <rect class="pn" x="614" y="180" width="242" height="42" rx="4"/>
+        <text class="bd sm" x="626" y="205">#주방세제</text>
+        <text class="dim sm" x="844" y="205" text-anchor="end">상품 5건 (자동 4)</text>
+
+        <rect class="pn" x="614" y="230" width="242" height="42" rx="4"/>
+        <text class="bd sm" x="626" y="255">#생필품</text>
+        <text class="dim sm" x="844" y="255" text-anchor="end">상품 18건</text>
+
+        <rect class="pn" x="614" y="280" width="242" height="42" rx="4"/>
+        <text class="bd sm" x="626" y="305">#소형가전</text>
+        <text class="dim sm" x="844" y="305" text-anchor="end">상품 6건</text>
+
+        <line class="ln" x1="600" y1="356" x2="870" y2="356"/>
+        <text class="dim sm" x="634" y="382" text-anchor="middle">홈</text>
+        <text class="dim sm" x="701" y="382" text-anchor="middle">스캔</text>
+        <text class="dim sm" x="768" y="382" text-anchor="middle">장보기</text>
+        <text class="bd sm" x="835" y="382" text-anchor="middle">알림</text>
+      </svg>
+      <figcaption>
+        <p id="cap-wf2">그림 3 와이어프레임 2 — 장보기 온/오프라인 분류, 상품 상세·평가·감시, 태그 백그라운드 재분류</p>
+        <button type="button" class="btn" data-zoom>확대</button>
+      </figcaption>
+    </figure>
+
+    <ul>
+      <li><b>⑤ 장보기 자동 분류.</b> 항목 등록 시 인터넷 최저가(배송비 포함)와 기존 DB의 오프라인 최저가·매장 정보를 대조해 <b>오프라인 살 것 / 온라인 살 것</b> 탭으로 자동 분류합니다.</li>
+      <li><b>⑥ 상품 평가 카드.</b> 별점, 재구매 의사, 한줄 메모를 기록해 다음 장보기와 현장 스캔 화면에 바로 노출합니다.</li>
+      <li><b>⑦ 주기적 최저가 감시.</b> 사용자가 선택한 상품만 감시 ON으로 등록해 불필요한 외부 API 호출과 알림 피로를 막습니다.</li>
+      <li><b>⑧ 백그라운드 태그 재분류.</b> 새 태그가 생기면 기존 DB에서 적합한 상품에 자동 부착하고, 오분류된 항목은 사용자가 탭 한 번으로 해제할 수 있게 합니다.</li>
+    </ul>
+  </section>
+
+  <section class="sec" id="c6">
+    <h2>단계별 구현 계획</h2>
+    <p>전체 구현은 5단계로 나누며, <mark>각 단계는 동작하는 수직 슬라이스 완성 후 최소 검증만 통과하면 바로 다음 단계로 진행</mark>합니다. 각 단계의 <b>금지 사항</b>을 명시해 선제적 복잡도 증가를 차단합니다.</p>
+
+    <figure>
+      <svg class="chart" viewBox="0 0 880 120" role="img" aria-labelledby="cap-road">
+        <rect class="fr a" x="0" y="18" width="156" height="58" rx="4"/>
+        <text class="bd sm" x="78" y="42" text-anchor="middle">1단계 기반 골격</text>
+        <text class="dim sm" x="78" y="60" text-anchor="middle">DB·Dokploy·앱 셸</text>
+        <line class="ln" x1="156" y1="47" x2="174" y2="47"/><path class="ah" d="M174 42 181 47 174 52Z"/>
+
+        <rect class="fr b" x="181" y="18" width="156" height="58" rx="4"/>
+        <text class="bd sm" x="259" y="42" text-anchor="middle">2단계 사진·스캔</text>
+        <text class="dim sm" x="259" y="60" text-anchor="middle">OCR·GPS·최저가(ㄴㄷㄹ)</text>
+        <line class="ln" x1="337" y1="47" x2="355" y2="47"/><path class="ah" d="M355 42 362 47 355 52Z"/>
+
+        <rect class="fr c" x="362" y="18" width="156" height="58" rx="4"/>
+        <text class="bd sm" x="440" y="42" text-anchor="middle">3단계 링크 공유</text>
+        <text class="dim sm" x="440" y="60" text-anchor="middle">공유 시트·LLM(ㄱ)</text>
+        <line class="ln" x1="518" y1="47" x2="536" y2="47"/><path class="ah" d="M536 42 543 47 536 52Z"/>
+
+        <rect class="fr d" x="543" y="18" width="156" height="58" rx="4"/>
+        <text class="bd sm" x="621" y="42" text-anchor="middle">4단계 장보기·태그</text>
+        <text class="dim sm" x="621" y="60" text-anchor="middle">분류·재분류·평가(ㅁㅂㅅ)</text>
+        <line class="ln" x1="699" y1="47" x2="717" y2="47"/><path class="ah" d="M717 42 724 47 717 52Z"/>
+
+        <rect class="fr e" x="724" y="18" width="156" height="58" rx="4"/>
+        <text class="bd sm" x="802" y="42" text-anchor="middle">5단계 알림·확장</text>
+        <text class="dim sm" x="802" y="60" text-anchor="middle">Cron·FCM·멀티채널(ㅇ)</text>
+
+        <text class="dim sm" x="440" y="102" text-anchor="middle">각 단계 완료 기준: 핵심 경로 스모크 확인 + 금지 사항 준수 (과도한 테스트·선제 복잡도 금지)</text>
+      </svg>
+      <figcaption>
+        <p id="cap-road">그림 4 5단계 구현 로드맵</p>
+        <button type="button" class="btn" data-zoom>확대</button>
+      </figcaption>
+    </figure>
+
+    <div class="tbl-wrap">
+      <table>
+        <caption>표 4 단계별 구현 범위, 최소 검증 및 금지 사항</caption>
+        <thead>
+          <tr>
+            <th scope="col">단계</th>
+            <th scope="col">구현 범위</th>
+            <th scope="col">최소 검증 (과도한 테스트 금지)</th>
+            <th scope="col">이 단계에서 금지하는 선제 복잡도</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">1단계<br>기반 인프라 및 앱 골격</th>
+            <td>
+              · Rust 워크스페이스(<code>crates/shared</code>, <code>server</code>, <code>app</code>) 초기화<br>
+              · Supabase 테이블·<code>household_id</code> RLS 적용<br>
+              · Dokploy에 Rust Axum + Redis + WebP 이미지 저장/서빙 + 일일 <code>pg_dump</code> 배포<br>
+              · Tauri v2 로그인·홈 목록·이미지 업로드 스켈레톤
+            </td>
+            <td>
+              · 가족 계정 2개로 로그인 후 동일 상품 조회 확인<br>
+              · 사진 1장 업로드 → WebP + 400px 썸네일 서빙 확인<br>
+              · Transaction Pooler(:6543) 연결 및 <code>pg_dump</code> 1회 성공 확인
+            </td>
+            <td>
+              · Self-hosted Supabase, R2 스토리지, CI 매트릭스 과잉 구축 금지<br>
+              · UI 스냅샷 테스트·CRUD 모킹 테스트 금지
+            </td>
+          </tr>
+          <tr>
+            <th scope="row">2단계<br>사진·OCR·위치·현장 최저가<br>(기능 ㄴ·ㄷ·ㄹ)</th>
+            <td>
+              · 카메라 촬영 + 온디바이스 OCR(Apple Vision / ML Kit) + EXIF GPS/역지오코딩<br>
+              · 네이버 쇼핑 검색 API 연동 + Redis 6~12시간 캐싱<br>
+              · DB 상품 매칭 및 실시간 최저가 판정 화면(최저가·비쌈·신규)
+            </td>
+            <td>
+              · 가격표 파서·최저가 비교 함수 단위 테스트(핵심 케이스 5~10건)<br>
+              · 실기기에서 마트 가격표 촬영 → 가격·위치 추출 및 DB 비교 판정 확인
+            </td>
+            <td>
+              · 쿠팡/다나와 스크래퍼 동시 도입 금지<br>
+              · 자체 OCR 모델 학습·오프라인 전체 DB 동기화 엔진 금지
+            </td>
+          </tr>
+          <tr>
+            <th scope="row">3단계<br>SNS·유튜브·쇼핑몰 링크 공유<br>(기능 ㄱ)</th>
+            <td>
+              · iOS Share Extension / Android <code>ACTION_SEND</code> 수신 연결<br>
+              · URL 메타데이터/본문·자막 추출 + Gemini/OpenAI 멀티모달 JSON 정규화<br>
+              · 제품명·상세 모델명·가격·할인 기간·자동 태그 초안 확인 후 저장
+            </td>
+            <td>
+              · URL 타입별(유튜브, 인스타그램, 쇼핑몰) 각 1건 이상 공유 → 추출·저장 스모크 확인<br>
+              · 파싱 실패 시 수동 보완 입력 동작 확인
+            </td>
+            <td>
+              · 사이트별 전용 크롤러 수십 개 선제 작성 금지(범용 메타데이터 + LLM으로 먼저 처리)<br>
+              · 다중 LLM 라우터·프롬프트 A/B 프레임워크 금지
+            </td>
+          </tr>
+          <tr>
+            <th scope="row">4단계<br>장보기·자동 태그·평가<br>(기능 ㅁ·ㅂ·ㅅ)</th>
+            <td>
+              · 장보기 목록 등록 시 인터넷 최저가 + 기존 DB 결합해 온/오프라인 분류<br>
+              · 기존 <code>#태그</code> 우선 재사용 + 신규 태그 추가 시 Redis 큐 기반 기존 DB 백그라운드 재분류<br>
+              · 상품 별점·재구매 의사·메모 작성 및 스캔/장보기 화면 연동
+            </td>
+            <td>
+              · 온/오프라인 분류 로직 단위 테스트(배송비·기존 DB 유무 분기)<br>
+              · 신규 <code>#주방세제</code> 태그 생성 후 기존 관련 상품에 자동 부착되는지 실데이터 확인
+            </td>
+            <td>
+              · 벡터 DB(pgvector/Pinecone) 선제 도입 금지(<code>pg_trgm</code> 후보 필터 + 경량 분류로 충분)<br>
+              · 복잡한 추천 엔진·협업 필터링 금지
+            </td>
+          </tr>
+          <tr>
+            <th scope="row">5단계<br>주기적 최저가 알림 및 채널 확장<br>(기능 ㅇ)</th>
+            <td>
+              · 선택 상품 <code>price_watches</code> 등록 및 목표가 설정<br>
+              · Dokploy Cron 워커 주기 검색 + 최저가 갱신 시 FCM 무료 푸시 발송<br>
+              · 필요 확인된 국내 추가 채널(쿠팡 파트너스 API 등) <code>PriceSource</code> 어댑터 추가
+            </td>
+            <td>
+              · Cron 1회 수동 트리거 → 최저가 하회 조건에서 실기기 FCM 푸시 수신 확인<br>
+              · 동일 가격 중복 알림 방지 동작 확인
+            </td>
+            <td>
+              · 실시간 초단위 가격 스트리밍·분산 스케줄러 금지<br>
+              · 유료 푸시 대행 서비스 도입 금지
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="sec" id="c7">
+    <h2>운영·비용 가드레일</h2>
+    <p>개인·가족 규모에서 월 고정 인프라 비용 <b>0원</b>을 유지하면서 장애와 데이터 유실을 막기 위한 최소 운영 규칙입니다.</p>
+
+    <div class="tbl-wrap">
+      <table>
+        <caption>표 5 인프라 한도 및 비용 통제 기준</caption>
+        <thead>
+          <tr>
+            <th scope="col">영역</th>
+            <th scope="col">무료 한도 / 기준</th>
+            <th scope="col">설계 대응</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Supabase DB</th>
+            <td>500 MB (Free)</td>
+            <td>이미지 바이너리 저장 금지(URL만 저장). 가격 이력·텍스트 메타데이터만 보관해 수만 건 이상 수용</td>
+          </tr>
+          <tr>
+            <th scope="row">Supabase 자동 정지</th>
+            <td>7일 무활동 시 일시 정지</td>
+            <td>Dokploy의 주기적 최저가 체크 Cron 및 일일 <code>pg_dump</code>가 자연스럽게 활성을 유지</td>
+          </tr>
+          <tr>
+            <th scope="row">Supabase 연결 수</th>
+            <td>Direct 연결 제한</td>
+            <td>Dokploy 워커는 반드시 Transaction Pooler(포트 <code>6543</code>)로 연결</td>
+          </tr>
+          <tr>
+            <th scope="row">Oracle Always Free</th>
+            <td>블록 볼륨 200 GB · 트래픽 10 TB/월</td>
+            <td>업로드 시 WebP 압축 + 400px 썸네일 생성. 볼륨 사용률 80% 도달 시 알림, 용량 급증 시에만 R2 분리 검토</td>
+          </tr>
+          <tr>
+            <th scope="row">외부 API 비용</th>
+            <td>네이버 무료 쿼터 · LLM 종량제</td>
+            <td>온디바이스 OCR 우선, Redis 6~12시간 캐싱, LLM은 비정형 링크·신규 상품 정규화에만 제한 호출</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="sec" id="c8">
+    <h2>착수 전 확인 사항</h2>
+    <p>1단계 착수 직전에 준비하거나 확정하면 구현 속도가 빨라지는 항목입니다. 미확정 항목은 <code>—</code>(확인 필요)로 남겨 두며, 구현 시점에 맞춰 순차 결정합니다.</p>
+
+    <details class="qa">
+      <summary>1단계 착수 전 필요한 외부 계정·API 키는 무엇인가요?</summary>
+      <div class="ans">
+        <p><b>필수 4종:</b> ① Supabase 프로젝트(<code>ap-northeast-2</code>), ② Dokploy(<code>dokploy.hashcode.click</code>) 하위 API·이미지 서브도메인, ③ 네이버 개발자 센터 쇼핑 검색 API 키(2단계), ④ Gemini 또는 OpenAI API 키(3단계) 및 Firebase 프로젝트(5단계 FCM 무료 푸시 전용). 1단계에서는 Supabase와 Dokploy만 있으면 바로 시작할 수 있습니다.</p>
+      </div>
+    </details>
+    <details class="qa">
+      <summary>iOS Share Extension과 온디바이스 OCR을 Tauri v2에서 붙일 때 주의할 점은 무엇인가요?</summary>
+      <div class="ans">
+        <p>iOS Share Extension은 별도 App Extension 타깃과 App Group 공유 컨테이너가 필요하며, Apple Developer 계정이 있어야 실기기 테스트가 가능합니다. 1~2단계에서 카메라·OCR을 먼저 검증하고, 3단계에서 Share Extension을 독립적으로 추가해 위험을 분리합니다.</p>
+      </div>
+    </details>
+    <details class="qa">
+      <summary>Rust 백엔드 대신 FastAPI 또는 Node.js(Hono)로 바꿀 수 있나요?</summary>
+      <div class="ans">
+        <p>가능합니다. 다만 모바일 코어를 Rust로 선택했기 때문에 백엔드도 Rust(<code>Axum</code> + <code>tokio</code>)로 통일하면 도메인 타입·가격 파서 크레이트를 공유할 수 있고 Oracle Always Free에서 메모리 점유율(수십 MB 수준)이 매우 유리합니다. 구현 중 특정 외부 SDK 때문에 Python/Node가 더 빠르다고 판단되면 해당 워커만 교체할 수 있도록 HTTP/Redis 경계를 단순하게 유지합니다.</p>
+      </div>
+    </details>
+  </section>
+
+</main>
+
+<footer class="doc-foot">
+  <p>ScanFit 모바일 앱 구현 계획서 (SF-PLN-2701-01 · v1.0 · 2027-01-01) — 본 문서는 구현 진행 중 확정되는 사항에 따라 갱신합니다.</p>
+</footer>
+
+<dialog class="dlg" id="dlg" aria-labelledby="dlg-t">
+  <div class="dlg-head">
+    <p class="dlg-title" id="dlg-t"></p>
+    <form method="dialog"><button type="submit" class="btn">닫기</button></form>
+  </div>
+  <div class="dlg-body"></div>
+</dialog>
+
+<script>
+/*SCRIPT*/
+</script>
+</body>
+</html>
