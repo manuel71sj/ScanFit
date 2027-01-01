@@ -1,0 +1,63 @@
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editors / IDE
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.swo
+*~
+
+# Rust / Cargo
+target/
+**/*.rs.bk
+*.pdb
+
+# Frontend (Tauri WebView UI)
+node_modules/
+dist/
+build/
+.svelte-kit/
+.vite/
+*.tsbuildinfo
+npm-debug.log*
+pnpm-debug.log*
+yarn-error.log*
+
+# Mobile (Tauri v2 iOS / Android)
+**/gen/android/.gradle/
+**/gen/android/app/build/
+**/gen/android/build/
+**/gen/android/local.properties
+**/gen/apple/build/
+*.apk
+*.aab
+*.ipa
+*.keystore
+*.jks
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+google-services.json
+GoogleService-Info.plist
+*firebase-adminsdk*.json
+
+# Local DB / Backups / Cache
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.sql.gz
+dump.rdb
+
+# Tooling / Temp
+.git-commit-msg
+.hallmark/
+*.log
